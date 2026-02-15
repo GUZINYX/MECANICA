@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <title>Torque 2D - Physics & Soft Audio</title>
+    <style>
+        :root {
+            --neon-orange: #ff8c00;
+            --neon-green: #00ff00;
+            --neon-blue: #00eaff;
+            --bg-brick: #0a0a0a;
+            --bg-panel: rgba(20, 20, 20, 0.95);
+        }
+
+        body { 
+            background-color: var(--bg-brick);
+            background-image: 
+                radial-gradient(circle at 50% 0%, rgba(0,234,255,0.1) 0%, transparent 60%),
+                repeating-linear-gradient(to right, #111 0px, #111 2px, transparent 2px, transparent 40px),
+                repeating-linear-gradient(to bottom, #0f0f0f 0px, #0f0f0f 2px, transparent 2px, transparent 20px);
+            color: #eee; 
+            font-family: 'Segoe UI', 'Roboto', sans-serif;
+            margin: 0; 
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            height: 100vh;
+            user-select: none;
+        }
+
+        /* --- TOP HUD --- */
+        #ui-top {
+            width: 98%;
+            display: flex;
+            justify-content: center;
+            gap: 15px;
+            padding: 20px 0;
+            position: absolute;
+            top: 0;
+            pointer-events: none;
+        }
+
+        .hud-panel {
+            background: var(--bg-panel);
+            border: 2px solid var(--neon-orange);
+            padding: 10px 15px;
+            border-radius: 8px;
+            box-shadow: 0 0 15px rgba(255, 140, 0, 0.2) inset, 0 0 5px var(--neon-orange);
+            font-size: 16px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            min-width: 180px;
+            text-align: center;
+            white-space: nowrap;
+        }
+
+        .hud-label { color: var(--neon-orange); font-weight: bold; margin-right: 5px; }
+        #engine-status.online { color: var(--neon-green); text-shadow: 0 0 10px var(--neon-green); }
+        #engine-status.offline { color: #ff4444; text-shadow: 0 0 10px #ff0000; }
+        #oil-counter.full { color: var(--neon-green); text-shadow: 0 0 10px var(--neon-green); }
+
+        /* --- CANVAS AREA --- */
+        #canvas-container {
+            flex-grow: 1;
+            display: flex;
+            justify-content: center;
+            align-items: flex-end;
+            width: 100%;
+            position: relative;
+            margin-bottom: 80px;
+        }
+
+        canvas { 
+            border-bottom: 4px solid #333;
+            background: linear-gradient(to bottom, transparent 60%, rgba(40,40,40,1) 60%, rgba(20,20,20,1) 100%);
+            box-shadow: 0 10px 30px rgba(0,0,0,0.8);
+            cursor: crosshair;
+        }
+        
+        .overhead-light {
+            position: absolute;
+            top: 100px;
+            width: 400px;
+            height: 8px;
+            background: #fff;
+            border-radius: 50%;
+            box-shadow: 0 0 50px 10px var(--neon-blue), 0 0 100px 20px white;
+            z-index: 1;
+        }
+
+        /* --- BOTTOM CONTROLS --- */
+        #controls { 
+            position: absolute;
+            bottom: 0;
+            width: 100%;
+            background: rgba(10, 10, 10, 0.95);
+            border-top: 3px solid #333;
+            padding: 15px; 
+            display: flex; 
+            justify-content: center;
+            gap: 15px;
+            box-shadow: 0 -5px 20px rgba(0,0,0,0.7);
+        }
+
+        .control-btn { 
+            padding: 12px 20px; 
+            cursor: pointer; 
+            font-weight: bold;
+            font-size: 14px;
+            background: transparent;
+            color: var(--neon-orange);
+            border: 2px solid var(--neon-orange);
+            border-radius: 8px;
+            transition: 0.1s all;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            text-transform: uppercase;
+        }
+
+        .control-btn span { font-size: 20px; }
+        .control-btn:hover { background: rgba(255, 140, 0, 0.2); box-shadow: 0 0 15px var(--neon-orange); }
+        .control-btn:active { transform: scale(0.95); }
+        .control-btn.active-tool { background: var(--neon-orange); color: #000; box-shadow: 0 0 20px var(--neon-orange); }
+        .btn-action { border-color: var(--neon-green); color: var(--neon-green); }
+        .btn-action:hover { background: rgba(0, 255, 0, 0.2); box-shadow: 0 0 15px var(--neon-green); }
+        .btn-action:disabled { border-color: #555; color: #555; cursor: not-allowed; box-shadow: none; background: transparent; }
+    </style>
+</head>
+<body>
+
+    <div class="overhead-light"></div>
+
+    <div id="ui-top">
+        <div class="hud-panel"><span class="hud-label">SISTEMA:</span> OFICINA</div>
+        <div class="hud-panel"><span class="hud-label">MOTOR:</span> <span id="engine-status" class="offline">OFFLINE</span></div>
+        <div class="hud-panel"><span class="hud-label">ÓLEO:</span> <span id="oil-counter">0 / 100%</span></div>
+        <div class="hud-panel"><span class="hud-label">RPM:</span> <span id="rpm-label">0000</span></div>
+    </div>
+
+    <div id="canvas-container">
+        <canvas id="c" width="1024" height="600"></canvas>
+    </div>
+
+    <div id="controls">
+        <button id="btn-hand" class="control-btn active-tool" onclick="setTool('hand')"><span>🖐️</span> Arrastar</button>
+        <button id="btn-wrench" class="control-btn" onclick="setTool('wrench')"><span>🔧</span> Chave 10mm</button>
+        <button id="btn-oil" class="control-btn" onclick="setTool('oil')"><span>🛢️</span> Lubrificante</button>
+        <div style="width: 20px;"></div>
+        <button id="btn-ign" class="control-btn btn-action" onclick="attemptIgnition()" disabled><span>🔑</span> Ignição</button>
+        <button id="btn-race" class="control-btn btn-action" disabled><span>🏁</span> Teste Pista</button>
+    </div>
+
+<script>
+// --- CONFIGURAÇÃO DE ÁUDIO SUAVE (Redesign) ---
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+function playSynthSound(type) {
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    const osc = audioCtx.createOscillator();
+    const gainNode = audioCtx.createGain();
+    osc.connect(gainNode);
+    gainNode.connect(audioCtx.destination);
+    const now = audioCtx.currentTime;
+
+    // Volumes muito mais baixos e ondas mais suaves (sine/triangle)
+    switch (type) {
+        case 'grab': // "Thwip" suave
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(400, now);
+            osc.frequency.exponentialRampToValueAtTime(600, now + 0.05);
+            gainNode.gain.setValueAtTime(0.1, now); // Volume baixo
+            gainNode.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
+            osc.start(now); osc.stop(now + 0.06);
+            break;
+        case 'install': // "Tun" metálico suave e grave
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime(200, now);
+            osc.frequency.exponentialRampToValueAtTime(100, now + 0.1);
+            gainNode.gain.setValueAtTime(0.15, now);
+            gainNode.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+            osc.start(now); osc.stop(now + 0.2);
+            break;
+        case 'wrench': // "Tick" muito curto e sutil
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(800, now);
+            gainNode.gain.setValueAtTime(0.08, now);
+            gainNode.gain.exponentialRampToValueAtTime(0.001, now + 0.03);
+            osc.start(now); osc.stop(now + 0.04);
+            break;
+        case 'oil': // "Bloop" suave
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(300, now);
+            osc.frequency.linearRampToValueAtTime(400, now + 0.1);
+            gainNode.gain.setValueAtTime(0.1, now);
+            gainNode.gain.linearRampToValueAtTime(0.001, now + 0.2);
+            osc.start(now); osc.stop(now + 0.2);
+            break;
+        case 'ignition': // Tentativa de arranque suave
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime(60, now);
+            osc.frequency.linearRampToValueAtTime(150, now + 1.2);
+            gainNode.gain.setValueAtTime(0.15, now);
+            // Tremolo suave no volume
+            gainNode.gain.setValueCurveAtTime(new Float32Array([0.15, 0.1, 0.15, 0.1, 0.15, 0.0]), now, 1.5);
+            osc.start(now); osc.stop(now + 1.5);
+            break;
+    }
+}
+
+// --- VARIÁVEIS DE FÍSICA E JOGO ---
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+
+// Constantes de Física
+const GRAVITY = 0.5;
+const FRICTION = 0.92; // Resistência do ar/chão
+const FLOOR_LEVEL = 580; // Altura do chão da bancada
+const MOUSE_PULL_STRENGTH = 0.15; // Força da "mola" do mouse
+
+let tool = 'hand';
+let engineReady = false;
+let oilLevel = 0;
+const maxOilLevel = 100;
+let rpm = 0;
+let draggedPart = null;
+let showHandCursor = false;
+
+// Posições para a física
+let mousePos = {x:0, y:0};
+let mouseTargetPos = {x:0, y:0}; // Onde o mouse está, para onde a peça é puxada
+
+const standPos = { x: 450, y: 250 };
+
+// Adicionando propriedades de velocidade (vx, vy) às peças
+const parts = [
+    { id: 'block', name: 'BLOCO MOTOR', x: 50, y: 400, vx:0, vy:0, w: 140, h: 110, color: '#9da5b4', stroke:'#2b2b2b', tx: standPos.x - 70, ty: standPos.y - 50, installed: false, req: null, bolts: 0, maxBolts: 4 },
+    { id: 'crank', name: 'VIRAQUIM', x: 220, y: 430, vx:0, vy:0, w: 120, h: 30, color: '#3a4a63', stroke:'#1a1a2e', tx: standPos.x - 60, ty: standPos.y + 40, installed: false, req: 'block', bolts: 0, maxBolts: 2 },
+    { id: 'head', name: 'CABEÇOTE', x: 650, y: 400, vx:0, vy:0, w: 150, h: 50, color: '#c92a2a', stroke:'#7c1a1a', tx: standPos.x - 75, ty: standPos.y - 100, installed: false, req: 'block', bolts: 0, maxBolts: 4 },
+    { id: 'pan', name: 'CÁRTER', x: 830, y: 430, vx:0, vy:0, w: 130, h: 40, color: '#1a1a1a', stroke:'#000', tx: standPos.x - 65, ty: standPos.y + 80, installed: false, req: 'crank', bolts: 0, maxBolts: 4 }
+];
+
+// --- LOOP PRINCIPAL ---
+function loop() {
+    updatePhysics(); // Atualiza posições baseado na física
+    draw(); // Desenha tudo
+    requestAnimationFrame(loop);
+}
+
+// --- MOTOR DE FÍSICA ---
+function updatePhysics() {
+    parts.forEach(p => {
+        if (p.installed) return; // Peças instaladas não se movem
+
+        if (p === draggedPart) {
+            // FÍSICA DE ARRASTE (Mola em direção ao mouse)
+            // Calcula a distância entre o centro da peça e o alvo do mouse
+            const centerX = p.x + p.w / 2;
+            const centerY = p.y + p.h / 2;
+            const dx = mouseTargetPos.x - centerX;
+            const dy = mouseTargetPos.y - centerY;
+            
+            // Aplica força proporcional à distância (Lei de Hooke simples)
+            p.vx += dx * MOUSE_PULL_STRENGTH;
+            p.vy += dy * MOUSE_PULL_STRENGTH;
+            
+            // Aplica atrito forte para não oscilar demais enquanto arrasta
+            p.vx *= 0.8;
+            p.vy *= 0.8;
+            
+        } else {
+            // FÍSICA DE QUEDA (Gravidade)
+            p.vy += GRAVITY;
+
+            // Aplica atrito do ar
+            p.vx *= FRICTION;
+            p.vy *= FRICTION;
+
+            // Colisão com o chão
+            if (p.y + p.h > FLOOR_LEVEL) {
+                p.y = FLOOR_LEVEL - p.h;
+                p.vy = -p.vy * 0.3; // Pequeno quique
+                if(Math.abs(p.vy) < 0.5) p.vy = 0; // Parar se o quique for muito pequeno
+                
+                // Atrito extra no chão
+                 p.vx *= 0.8;
+            }
+            
+             // Colisão com paredes laterais
+             if(p.x < 0) { p.x = 0; p.vx *= -0.5; }
+             if(p.x + p.w > canvas.width) { p.x = canvas.width - p.w; p.vx *= -0.5; }
+        }
+
+        // Atualiza posição final
+        p.x += p.vx;
+        p.y += p.vy;
+    });
+}
+
+// --- RENDERIZAÇÃO ---
+function draw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    drawStandHologram();
+    drawParts();
+    if(showHandCursor && tool === 'hand') drawHandCursor();
+    
+    if(engineReady) {
+        rpm = 800 + Math.random() * 50;
+        document.getElementById('rpm-label').innerText = Math.floor(rpm).toString().padStart(4, '0');
+    }
+}
+
+function drawStandHologram() {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(0, 234, 255, 0.6)'; ctx.lineWidth = 3; ctx.shadowColor = 'rgba(0, 234, 255, 0.8)'; ctx.shadowBlur = 15; ctx.setLineDash([5, 5]);
+    ctx.strokeRect(standPos.x - 90, standPos.y + 130, 180, 20);
+    ctx.beginPath(); ctx.moveTo(standPos.x - 90, standPos.y + 130); ctx.lineTo(standPos.x - 90, standPos.y - 80); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(standPos.x - 90, standPos.y - 20); ctx.lineTo(standPos.x + 80, standPos.y - 20); ctx.stroke();
+    ctx.restore();
+}
+
+function drawParts() {
+    parts.filter(p => !p.installed && p !== draggedPart).forEach(p => drawSinglePart(p));
+    parts.filter(p => p.installed).forEach(p => drawSinglePart(p));
+    if (draggedPart) {
+        const dist = Math.hypot(draggedPart.x - draggedPart.tx, draggedPart.y - draggedPart.ty);
+        if (dist < 50 && checkDependency(draggedPart)) {
+            ctx.save();
+            ctx.strokeStyle = '#00ff00'; ctx.lineWidth = 3; ctx.shadowColor = '#00ff00'; ctx.shadowBlur = 20; ctx.setLineDash([10, 5]);
+            ctx.strokeRect(draggedPart.tx, draggedPart.ty, draggedPart.w, draggedPart.h);
+            ctx.restore();
+        }
+        drawSinglePart(draggedPart, true);
+    }
+}
+
+function drawSinglePart(p, isDragging = false) {
+    ctx.save();
+    // Sombra dinâmica baseada na altura (vy) se caindo, ou fixa se arrastando
+    let shadowOffset = isDragging ? 10 : Math.min(p.y/50, 15);
+    if (!p.installed) { 
+        ctx.fillStyle = 'rgba(0,0,0,0.5)'; 
+        ctx.fillRect(p.x + shadowOffset, p.y + shadowOffset, p.w, p.h); 
+    }
+    
+    const grad = ctx.createLinearGradient(p.x, p.y, p.x, p.y + p.h);
+    grad.addColorStop(0, p.color); grad.addColorStop(1, p.stroke);
+    ctx.fillStyle = grad;
+    
+    if (p.installed) {
+        ctx.strokeStyle = (p.bolts === p.maxBolts) ? '#00ff00' : '#ff8c00';
+        ctx.lineWidth = 3;
+        if(p.bolts === p.maxBolts) { ctx.shadowColor = '#00ff00'; ctx.shadowBlur = 10; }
+    } else {
+        ctx.strokeStyle = p.stroke; ctx.lineWidth = 2;
+    }
+    
+    ctx.fillRect(p.x, p.y, p.w, p.h); ctx.strokeRect(p.x, p.y, p.w, p.h);
+    ctx.fillStyle = 'white'; ctx.font = 'bold 12px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText(p.name, p.x + p.w / 2, p.y - 10);
+
+    if(p.installed) {
+        const boltSpacing = p.w / (p.maxBolts + 1);
+        for(let i=1; i<=p.maxBolts; i++) {
+             ctx.beginPath(); ctx.arc(p.x + (boltSpacing * i), p.y + p.h - 10, 5, 0, Math.PI*2);
+             ctx.fillStyle = (i <= p.bolts) ? '#00ff00' : '#555'; 
+             ctx.fill(); ctx.strokeStyle = '#222'; ctx.stroke();
+        }
+    }
+    ctx.restore();
+}
+
+function drawHandCursor() {
+    ctx.save(); ctx.font = '40px serif'; ctx.fillText('🖐️', mousePos.x - 10, mousePos.y + 10); ctx.restore();
+}
+
+// --- LÓGICA DE INTERAÇÃO ---
+
+canvas.addEventListener('mousedown', (e) => {
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    const rect = canvas.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top;
+
+    if (tool === 'hand') {
+        for (let i = parts.length - 1; i >= 0; i--) {
+            const p = parts[i];
+            if (!p.installed && mx > p.x && mx < p.x + p.w && my > p.y && my < p.y + p.h) {
+                draggedPart = p;
+                // Reseta velocidade ao pegar
+                p.vx = 0; p.vy = 0;
+                // Define o alvo inicial do mouse
+                mouseTargetPos.x = mx;
+                mouseTargetPos.y = my;
+                showHandCursor = true;
+                playSynthSound('grab');
+                return;
+            }
+        }
+    } else if (tool === 'wrench') {
+        let boltTightened = false;
+        parts.forEach(p => {
+            if(p.installed && p.bolts < p.maxBolts && mx > p.x && mx < p.x+p.w && my > p.y && my < p.y+p.h) {
+                p.bolts++; boltTightened = true;
+            }
+        });
+        if(boltTightened) { playSynthSound('wrench'); checkEngineStatus(); }
+    } else if (tool === 'oil') {
+        const block = parts.find(p=>p.id==='block');
+        if(block.installed && mx > standPos.x - 100 && mx < standPos.x + 100 && my > standPos.y - 100 && my < standPos.y + 150) {
+            if(parts.every(p => p.installed && p.bolts === p.maxBolts)) {
+                if(oilLevel < maxOilLevel) {
+                    oilLevel += 5; if(oilLevel > maxOilLevel) oilLevel = maxOilLevel;
+                    playSynthSound('oil'); updateOilUI(); checkEngineStatus();
+                }
+            }
+        }
+    }
+});
+
+canvas.addEventListener('mousemove', (e) => {
+    const rect = canvas.getBoundingClientRect();
+    mousePos.x = e.clientX - rect.left;
+    mousePos.y = e.clientY - rect.top;
+    
+    // Atualiza o alvo para onde a peça arrastada deve ir
+    if (draggedPart) {
+        mouseTargetPos.x = mousePos.x;
+        mouseTargetPos.y = mousePos.y;
+    }
+});
+
+canvas.addEventListener('mouseup', () => {
+    if (draggedPart) {
+        const dist = Math.hypot(draggedPart.x - draggedPart.tx, draggedPart.y - draggedPart.ty);
+        if (dist < 50 && checkDependency(draggedPart)) {
+            draggedPart.x = draggedPart.tx;
+            draggedPart.y = draggedPart.ty;
+            draggedPart.installed = true;
+            playSynthSound('install');
+        }
+        // Se não encaixou, a gravidade cuidará dele no próximo frame
+        draggedPart = null;
+        showHandCursor = false;
+        checkEngineStatus();
+    }
+});
+
+function checkDependency(part) {
+    if (!part.req) return true;
+    return parts.find(p => p.id === part.req).installed;
+}
+
+function setTool(newTool) {
+    tool = newTool;
+    document.querySelectorAll('.control-btn').forEach(btn => btn.classList.remove('active-tool'));
+    document.getElementById('btn-' + newTool).classList.add('active-tool');
+    showHandCursor = false;
+}
+
+function updateOilUI() {
+    const oilCounter = document.getElementById('oil-counter');
+    oilCounter.innerText = `${oilLevel} / ${maxOilLevel}%`;
+    if(oilLevel === maxOilLevel) oilCounter.classList.add('full');
+}
+
+function checkEngineStatus() {
+    const allInstalled = parts.every(p => p.installed);
+    const allTight = parts.every(p => p.bolts === p.maxBolts);
+    if (allInstalled && allTight && oilLevel === maxOilLevel) {
+        document.getElementById('btn-ign').disabled = false;
+    }
+}
+
+function attemptIgnition() {
+    playSynthSound('ignition');
+    setTimeout(() => {
+        engineReady = true;
+        const status = document.getElementById('engine-status');
+        status.innerText = "ONLINE"; status.className = "online";
+        document.getElementById('btn-race').disabled = false;
+        document.getElementById('btn-ign').disabled = true;
+        document.getElementById('btn-hand').disabled = true;
+        document.getElementById('btn-wrench').disabled = true;
+        document.getElementById('btn-oil').disabled = true;
+        setTool('none');
+    }, 1500);
+}
+
+// Inicia o loop principal
+loop();
+</script>
+</body>
+</html>
